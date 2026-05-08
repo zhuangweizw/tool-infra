@@ -1,0 +1,2 @@
+time="2025-03-03T13:24:12+08:00" level=warning msg="[git.richmall.com.cn/infra/base.GetPathSetting.func1(base/props.go:145)] Static文件夹E:/work/golang/workspace/goworkspace/richmaster.cn/cms/brun/static/" func=git.richmall.com.cn/infra/base.GetPathSetting.func1 file="base/props.go:145"
+time="2025-03-03T13:24:12+08:00" level=warning msg="[git.richmall.com.cn/infra/base.GetPathSetting.func1(base/props.go:146)] Upload文件夹E:/work/golang/workspace/goworkspace/richmaster.cn/cms/brun/upload/" func=git.richmall.com.cn/infra/base.GetPathSetting.func1 file="base/props.go:146"

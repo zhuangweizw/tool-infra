@@ -1,0 +1,176 @@
+package apis
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/url"
+	"os"
+)
+
+const mediaFieldName = "media"
+
+const (
+	MediaTypeImage = "image"
+	MediaTypeVoice = "voice"
+	MediaTypeVideo = "video"
+	MediaTypeFile  = "file"
+)
+
+// 欲上传的素材
+type Media struct {
+	filename string
+	filesize int64
+	stream   io.Reader
+}
+
+func (m *Media) writeTo(w *multipart.Writer) error {
+	wr, err := w.CreateFormFile(mediaFieldName, m.filename)
+	if err != nil {
+		return err
+	}
+
+	_, err = io.Copy(wr, m.stream)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// NewMediaFromFile 从操作系统级文件创建一个欲上传的素材对象
+func NewMediaFromFile(f *os.File) (*Media, error) {
+	stat, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+
+	return &Media{
+		filename: stat.Name(),
+		filesize: stat.Size(),
+		stream:   f,
+	}, nil
+}
+
+// NewMediaFromBuffer 从内存创建一个欲上传的素材对象
+func NewMediaFromBuffer(filename string, buf []byte) (*Media, error) {
+	stream := bytes.NewReader(buf)
+	return &Media{
+		filename: filename,
+		filesize: int64(len(buf)),
+		stream:   stream,
+	}, nil
+}
+
+type UploadMediaReq struct {
+	// 文件类型
+	Type string `json:"type"`
+	// 文件链接
+	URL string `json:"url"`
+}
+
+type UploadMediaResult struct {
+	// Type 媒体文件类型，分别有图片（image）、语音（voice）、视频（video），普通文件(file)
+	Type string `json:"type"`
+	// MediaId 媒体文件上传后获取的唯一标识，3天内有效
+	MediaId string `json:"media_id"`
+	// CreatedAt 媒体文件上传时间戳
+	CreatedAt string `json:"created_at"`
+}
+
+// UploadMedia 上传临时素材
+func (c *ApiClient) UploadTempMedia(req UploadMediaReq) (UploadMediaResult, error) {
+	var result UploadMediaResult
+
+	// 下载文件
+	_, body, err := FastClient.Get(nil, req.URL)
+	if err != nil {
+		return result, err
+	}
+
+	// 发现带上.gif后缀会导致前端无法引用到聊天窗口，故直接去掉后缀
+	filename := NewUuid()
+
+	media, err := NewMediaFromBuffer(filename, body)
+	if err != nil {
+		return result, err
+	}
+
+	uploadRes, err := c.ExecUploadMedia(ReqUploadMedia{
+		Type:  req.Type,
+		Media: media,
+	})
+	if err != nil {
+		return result, err
+	}
+
+	result.MediaId = uploadRes.MediaId
+	result.CreatedAt = uploadRes.CreatedAt
+	result.Type = uploadRes.Type
+
+	return result, nil
+}
+
+// ReqUploadMedia 上传临时素材请求
+// 文档：https://developer.work.weixin.qq.com/document/path/90389#上传临时素材
+type ReqUploadMedia struct {
+	// 媒体文件类型，分别有图片（image）、语音（voice）、视频（video），普通文件（file）
+	Type  string `json:"type"`
+	Media *Media `json:"media"`
+}
+
+var _ mediaUploader = ReqUploadMedia{}
+var _ urlValuer = ReqUploadMedia{}
+
+func (x ReqUploadMedia) intoURLValues() url.Values {
+	var vals map[string]interface{}
+	jsonBytes, _ := json.Marshal(x)
+	_ = json.Unmarshal(jsonBytes, &vals)
+
+	var ret url.Values = make(map[string][]string)
+	for k, v := range vals {
+		if v == nil {
+			continue
+		}
+		ret.Add(k, StrVal(v))
+	}
+	return ret
+}
+
+func (x ReqUploadMedia) getMedia() *Media {
+	return x.Media
+}
+
+// RespUploadMedia 上传临时素材响应
+// 文档：https://developer.work.weixin.qq.com/document/path/90389#上传临时素材
+type RespUploadMedia struct {
+	CommonResp
+	Type      string `json:"type"`
+	MediaId   string `json:"media_id"`
+	CreatedAt string `json:"created_at"`
+}
+
+var _ bodyer = RespUploadMedia{}
+
+func (x RespUploadMedia) intoBody() ([]byte, error) {
+	result, err := json.Marshal(x)
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// ExecUploadMedia 上传临时素材
+// 文档：https://developer.work.weixin.qq.com/document/path/90389#上传临时素材
+func (c *ApiClient) ExecUploadMedia(req ReqUploadMedia) (RespUploadMedia, error) {
+	var resp RespUploadMedia
+	err := c.executeWXApiMediaUpload("/cgi-bin/media/upload", req, &resp, true)
+	if err != nil {
+		return RespUploadMedia{}, err
+	}
+	if bizErr := resp.TryIntoErr(); bizErr != nil {
+		return RespUploadMedia{}, bizErr
+	}
+	return resp, nil
+}
